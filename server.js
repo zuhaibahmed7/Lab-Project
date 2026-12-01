@@ -178,34 +178,56 @@ const sessionMiddleware = session({
 });
 
 app.use(sessionMiddleware);
-app.use((req, res, next) => {
-  if (req.secure && req.session && req.session.cookie) {
-    req.session.cookie.sameSite = "none";
-    req.session.cookie.secure = true;
-  }
-  res.locals.currentUser = req.session.userId
-    ? {
-        id: Number(req.session.userId),
-        name: req.session.userName,
-        department: req.session.userDept || "",
-        graduation_year: req.session.userBatch || "",
-      }
-    : null;
-  res.locals.channels = db.CHANNELS;
-  next();
-});
-
 // Forward async errors to the error handler
 const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
+
+app.use(
+  wrap(async (req, res, next) => {
+    if (req.secure && req.session && req.session.cookie) {
+      req.session.cookie.sameSite = "none";
+      req.session.cookie.secure = true;
+    }
+    res.locals.currentUser = req.session.userId
+      ? {
+          id: Number(req.session.userId),
+          name: req.session.userName,
+          department: req.session.userDept || "",
+          graduation_year: req.session.userBatch || "",
+          isDemoSession: Boolean(req.session.isDemoSession),
+        }
+      : null;
+    res.locals.channels = db.CHANNELS;
+    res.locals.demoAccounts = await db.getDemoAccounts();
+    res.locals.currentPath = req.originalUrl || "/";
+    next();
+  })
+);
+
 const message = (res, status, title, text, type) =>
   res.status(status).render("message", { active: "register", title, text, type });
-const requireLogin = (req, res, next) => {
-  if (req.session.userId) return next();
-  if (req.path.startsWith("/api/")) {
-    return res.status(401).json({ error: "Authentication required" });
+
+const ensureViewerSession = wrap(async (req, res, next) => {
+  if (!req.session.userId) {
+    const demoUser = await db.getDefaultDemoUser();
+    if (demoUser) {
+      req.session.userId = demoUser.id;
+      req.session.userName = demoUser.full_name;
+      req.session.userDept = demoUser.department;
+      req.session.userBatch = demoUser.graduation_year;
+      req.session.isDemoSession = true;
+    }
   }
-  res.redirect("/login");
-};
+  if (req.session.userId) {
+    res.locals.currentUser = {
+      id: Number(req.session.userId),
+      name: req.session.userName,
+      department: req.session.userDept || "",
+      graduation_year: req.session.userBatch || "",
+      isDemoSession: Boolean(req.session.isDemoSession),
+    };
+  }
+  next();
+});
 
 // ---- Real-Time WebSocket Presence & Chat Hub ----
 const connectedUsers = new Map(); // userId -> Set<WebSocket>
@@ -280,7 +302,6 @@ function broadcastChatMessage(roomKey, messageRecord, clientMsgId = null) {
 app.get(
   "/login",
   wrap(async (req, res) => {
-    if (req.session.userId) return res.redirect("/");
     const demoUsers = await db.getDemoHighlights();
     res.render("login", { active: "login", error: null, email: "", demoUsers });
   })
@@ -319,6 +340,7 @@ app.post(
     req.session.userName = user.full_name;
     req.session.userDept = user.department;
     req.session.userBatch = user.graduation_year;
+    req.session.isDemoSession = false;
     res.redirect("/");
   })
 );
@@ -327,20 +349,27 @@ app.post(
   "/login/demo",
   wrap(async (req, res) => {
     const demoId = parseInt(req.body.userId, 10);
-    if (!(demoId > 0)) return res.redirect("/login");
+    if (!(demoId > 0)) return res.redirect("/");
     const [rows] = await db.query(
       "SELECT id, full_name, email, department, graduation_year FROM alumni WHERE id = ?",
       [demoId]
     );
     const user = rows[0];
     if (!user || !String(user.email || "").endsWith("@alumni.iba.edu.pk")) {
-      return res.redirect("/login");
+      return res.redirect("/");
     }
     req.session.userId = user.id;
     req.session.userName = user.full_name;
     req.session.userDept = user.department;
     req.session.userBatch = user.graduation_year;
-    res.redirect("/");
+    req.session.isDemoSession = true;
+
+    const rawReturn = String(req.body.returnTo || "").trim();
+    const safeReturn =
+      rawReturn.startsWith("/") && !rawReturn.startsWith("//") && rawReturn !== "/login"
+        ? rawReturn
+        : "/";
+    res.redirect(safeReturn);
   })
 );
 
@@ -351,7 +380,7 @@ app.get("/logout", (req, res) => {
 // ---- Dashboard ----
 app.get(
   "/",
-  requireLogin,
+  ensureViewerSession,
   wrap(async (req, res) => {
     const { s, latest, departments } = await db.getDashboardData();
     const onlineCount = getOnlineUserIds().length;
@@ -368,7 +397,7 @@ app.get(
 // ---- Alumni & Users Directory ----
 app.get(
   "/alumni",
-  requireLogin,
+  ensureViewerSession,
   wrap(async (req, res) => {
     const q = (req.query.q || "").trim();
     const department = (req.query.department || "").trim();
@@ -393,7 +422,7 @@ app.get(
 // ---- Real-Time Chat Workspace ----
 app.get(
   "/chat",
-  requireLogin,
+  ensureViewerSession,
   wrap(async (req, res) => {
     const myId = Number(req.session.userId);
     const { rows: allAlumni } = await db.getDirectory();
@@ -428,7 +457,7 @@ app.get(
 
 app.get(
   "/api/chat/messages",
-  requireLogin,
+  ensureViewerSession,
   wrap(async (req, res) => {
     const roomKey = (req.query.room || "").trim();
     if (!canAccessRoom(req.session.userId, roomKey)) {
@@ -441,7 +470,7 @@ app.get(
 
 app.post(
   "/api/chat/messages",
-  requireLogin,
+  ensureViewerSession,
   wrap(async (req, res) => {
     const roomKey = (req.body.roomKey || "").trim();
     const body = String(req.body.body || "").trim().slice(0, 2000);
@@ -462,14 +491,14 @@ app.post(
   })
 );
 
-app.get("/api/presence", requireLogin, (req, res) => {
+app.get("/api/presence", ensureViewerSession, (req, res) => {
   res.json({ onlineUserIds: getOnlineUserIds() });
 });
 
 // ---- Profile Dossier & Own Profile Update ----
 app.get(
   ["/profile", "/profile/:id"],
-  requireLogin,
+  ensureViewerSession,
   wrap(async (req, res) => {
     const requestedId = parseInt(req.params.id, 10);
     const targetId = requestedId > 0 ? requestedId : Number(req.session.userId);
@@ -494,7 +523,7 @@ app.get(
 
 app.post(
   "/profile",
-  requireLogin,
+  ensureViewerSession,
   wrap(async (req, res) => {
     const phone = (req.body.phone || "").trim().slice(0, 20);
     const current_job = (req.body.current_job || "").trim().slice(0, 150);
@@ -550,6 +579,7 @@ const OFFICE_CONTACTS = [
 
 app.get(
   "/contact",
+  ensureViewerSession,
   wrap(async (req, res) => {
     let prefill = {
       full_name: "",
@@ -574,7 +604,7 @@ app.get(
 
     const inquiries = req.session.userId
       ? await db.getContactInquiries(Number(req.session.userId))
-      : [];
+      : await db.getContactInquiries();
 
     res.render("contact", {
       active: "contact",
@@ -589,6 +619,7 @@ app.get(
 
 app.post(
   "/contact",
+  ensureViewerSession,
   wrap(async (req, res) => {
     const formData = {
       full_name: (req.body.full_name || "").toString().trim().slice(0, 100),
@@ -764,6 +795,7 @@ app.post(
     req.session.userName = f.full_name;
     req.session.userDept = f.department;
     req.session.userBatch = Number(f.graduation_year);
+    req.session.isDemoSession = false;
 
     const protocol = req.headers["x-forwarded-proto"] || req.protocol || "http";
     const host = req.get("host") || `localhost:${PORT}`;
@@ -834,15 +866,29 @@ server.on("upgrade", (req, socket, head) => {
     end: () => {},
   };
 
-  sessionMiddleware(req, noopRes, () => {
-    if (!req.session || !req.session.userId) {
-      socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+  sessionMiddleware(req, noopRes, async () => {
+    try {
+      if (!req.session || !req.session.userId) {
+        const demoUser = await db.getDefaultDemoUser();
+        if (!demoUser) {
+          socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+          socket.destroy();
+          return;
+        }
+        req.session = req.session || {};
+        req.session.userId = demoUser.id;
+        req.session.userName = demoUser.full_name;
+        req.session.userDept = demoUser.department;
+        req.session.userBatch = demoUser.graduation_year;
+        req.session.isDemoSession = true;
+      }
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit("connection", ws, req);
+      });
+    } catch (err) {
+      console.error("WS upgrade error:", err);
       socket.destroy();
-      return;
     }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit("connection", ws, req);
-    });
   });
 });
 

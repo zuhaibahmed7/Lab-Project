@@ -516,6 +516,24 @@ async function mockQuery(sql, params = []) {
     return [rows, []];
   }
 
+  if (/WHERE email LIKE \?/i.test(normalized)) {
+    const pattern = params[0] || "";
+    const rows = mockAlumni
+      .filter((a) => matchesLike(a.email, pattern))
+      .sort((a, b) => a.id - b.id);
+    return [rows, []];
+  }
+
+  if (/ORDER BY id ASC LIMIT 4/i.test(normalized)) {
+    const rows = [...mockAlumni].sort((a, b) => a.id - b.id).slice(0, 4);
+    return [rows, []];
+  }
+
+  if (/ORDER BY id ASC LIMIT 1/i.test(normalized)) {
+    const rows = [...mockAlumni].sort((a, b) => a.id - b.id).slice(0, 1);
+    return [rows, []];
+  }
+
   if (/ORDER BY id DESC LIMIT 5/i.test(normalized)) {
     const rows = [...mockAlumni].sort((a, b) => b.id - a.id).slice(0, 5);
     return [rows, []];
@@ -527,7 +545,9 @@ async function mockQuery(sql, params = []) {
   }
 
   if (/FROM alumni/i.test(normalized)) {
-    const rows = [...mockAlumni].sort((a, b) => b.id - a.id);
+    const rows = /ORDER BY id ASC/i.test(normalized)
+      ? [...mockAlumni].sort((a, b) => a.id - b.id)
+      : [...mockAlumni].sort((a, b) => b.id - a.id);
     return [rows, []];
   }
 
@@ -717,8 +737,25 @@ async function getDirectory({ q = "", department = "", year = "" } = {}) {
 }
 
 async function getDemoHighlights() {
-  const [rows] = await query("SELECT id, full_name, email, current_job, company, department, graduation_year, city FROM alumni ORDER BY id ASC LIMIT 4");
+  const [rows] = await query(
+    "SELECT id, full_name, email, current_job, company, department, graduation_year, city FROM alumni ORDER BY id ASC LIMIT 4"
+  );
   return rows;
+}
+
+async function getDemoAccounts() {
+  const [rows] = await query(
+    "SELECT id, full_name, email, current_job, company, department, graduation_year, city FROM alumni WHERE email LIKE ? ORDER BY id ASC",
+    ["%@alumni.iba.edu.pk"]
+  );
+  return rows.slice(0, 10);
+}
+
+async function getDefaultDemoUser() {
+  const [rows] = await query(
+    "SELECT id, full_name, email, department, graduation_year FROM alumni ORDER BY id ASC LIMIT 1"
+  );
+  return rows[0] || null;
 }
 
 async function getChatMessages(roomKey, limit = 100) {
@@ -942,6 +979,8 @@ module.exports = {
   getDashboardData,
   getDirectory,
   getDemoHighlights,
+  getDemoAccounts,
+  getDefaultDemoUser,
   getChatMessages,
   addChatMessage,
   getRoomSummariesForUser,
