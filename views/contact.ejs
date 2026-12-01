@@ -1,0 +1,131 @@
+<%- include('partials/header', { title: 'Contact' }) %>
+  <main class="page-shell">
+    <div class="page-header">
+      <div>
+        <h1>Contact Alumni Office</h1>
+        <p class="page-meta">Reach out to Sukkur IBA Alumni Relations, Career Services, or regional chapter coordinators.</p>
+      </div>
+      <% if (currentUser) { %>
+        <a href="/chat" class="btn btn-secondary">Open Live Chat</a>
+      <% } %>
+    </div>
+
+    <div class="contact-grid">
+      <section class="contact-card" aria-label="Send an inquiry">
+        <div class="section-header">
+          <h2>Send a message</h2>
+          <span class="section-meta">Response within 1–2 business days</span>
+        </div>
+
+        <% if (sent) { %>
+          <div class="form-alert-success" role="status">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+            <span>Your inquiry has been received by the Alumni Relations Office.</span>
+          </div>
+        <% } %>
+
+        <% if (error) { %>
+          <div class="form-alert-error" role="alert">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="12" y1="8" x2="12" y2="12"></line>
+              <line x1="12" y1="16" x2="12.01" y2="16"></line>
+            </svg>
+            <span><%= error %></span>
+          </div>
+        <% } %>
+
+        <form action="/contact" method="post" class="form-grid">
+          <div class="field">
+            <label for="contact_name">Full Name</label>
+            <input type="text" id="contact_name" name="full_name" value="<%= formData.full_name %>" placeholder="Your full name" required>
+          </div>
+
+          <div class="field">
+            <label for="contact_email">Email Address</label>
+            <input type="email" id="contact_email" name="email" value="<%= formData.email %>" placeholder="you@alumni.iba.edu.pk" required>
+          </div>
+
+          <div class="field">
+            <label for="contact_phone">Phone Number</label>
+            <input type="text" id="contact_phone" name="phone" value="<%= formData.phone %>" placeholder="Optional">
+          </div>
+
+          <div class="field">
+            <label for="contact_topic">Topic</label>
+            <select id="contact_topic" name="topic">
+              <% const topics = ['General Inquiry', 'Alumni Verification & Transcripts', 'Directory Update', 'Chapter & Events', 'Technical Support']; %>
+              <% topics.forEach(t => { %>
+                <option value="<%= t %>" <%= formData.topic === t ? 'selected' : '' %>><%= t %></option>
+              <% }) %>
+            </select>
+          </div>
+
+          <div class="field field-full">
+            <label for="contact_subject">Subject</label>
+            <input type="text" id="contact_subject" name="subject" value="<%= formData.subject %>" placeholder="Brief summary of your request" required>
+          </div>
+
+          <div class="field field-full">
+            <label for="contact_message">Message</label>
+            <textarea id="contact_message" name="message" rows="5" placeholder="Share details, student ID, or graduation batch if relevant..." required><%= formData.message %></textarea>
+          </div>
+
+          <div class="field field-full contact-submit-row">
+            <span class="form-submit-note">Your details are stored securely for alumni support follow-up.</span>
+            <button type="submit" class="btn btn-primary">Submit Inquiry</button>
+          </div>
+        </form>
+      </section>
+
+      <aside class="contact-side">
+        <div class="side-panel">
+          <div class="section-header">
+            <h2>Campus &amp; Chapter Desks</h2>
+          </div>
+          <ul class="office-contact-list">
+            <% officeContacts.forEach(o => { %>
+              <li class="office-contact-item">
+                <h3><%= o.title %></h3>
+                <p class="office-contact-loc"><%= o.location %></p>
+                <div class="office-contact-links">
+                  <a href="mailto:<%= o.email %>"><%= o.email %></a>
+                  <span aria-hidden="true">·</span>
+                  <a href="tel:<%= o.phone %>" class="mono-value"><%= o.phone %></a>
+                </div>
+                <p class="office-contact-hours"><%= o.hours %></p>
+              </li>
+            <% }) %>
+          </ul>
+        </div>
+
+        <div class="side-panel">
+          <div class="section-header">
+            <h2>Recent Inquiries</h2>
+            <span class="section-meta"><%= inquiries.length %> logged</span>
+          </div>
+          <% if (inquiries && inquiries.length) { %>
+            <ul class="inquiry-list">
+              <% inquiries.forEach(item => { %>
+                <li class="inquiry-item">
+                  <div class="inquiry-top">
+                    <span class="inquiry-subject"><%= item.subject %></span>
+                    <span class="inquiry-status"><%= item.status %></span>
+                  </div>
+                  <p class="inquiry-meta">
+                    <%= item.topic %> · <%= new Date(item.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) %>
+                  </p>
+                  <p class="inquiry-body"><%= item.message %></p>
+                </li>
+              <% }) %>
+            </ul>
+          <% } else { %>
+            <p class="muted-empty">No inquiries submitted in this session yet. Send a message using the form to track it here.</p>
+          <% } %>
+        </div>
+      </aside>
+    </div>
+  </main>
+<%- include('partials/footer') %>

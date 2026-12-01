@@ -357,8 +357,35 @@ function createInitialMockMessages() {
 
 const mockAlumni = createInitialMockAlumni();
 const mockMessages = createInitialMockMessages();
+const mockInquiries = [
+  {
+    id: 1,
+    user_id: 1,
+    full_name: "Ayesha Siddiqui",
+    email: "ayesha.siddiqui@alumni.iba.edu.pk",
+    phone: "0300-8241910",
+    topic: "Chapter & Events",
+    subject: "Karachi Chapter Winter Networking Meetup",
+    message: "Requesting alumni office support to share the Karachi chapter meetup invitation with Batch 2018-2024 graduates.",
+    status: "Received",
+    created_at: daysAgo(2),
+  },
+  {
+    id: 2,
+    user_id: 2,
+    full_name: "Bilal Memon",
+    email: "bilal.memon@alumni.iba.edu.pk",
+    phone: "+971-50-4821904",
+    topic: "Alumni Verification & Transcripts",
+    subject: "Alumni Card Renewal for UAE Chapter",
+    message: "Please confirm the updated timeline for digital alumni verification letters for graduates based in Dubai.",
+    status: "Received",
+    created_at: daysAgo(1),
+  },
+];
 let nextAlumniId = mockAlumni.length + 1;
 let nextMessageId = mockMessages.length + 1;
+let nextInquiryId = mockInquiries.length + 1;
 
 function dmRoomKey(userIdA, userIdB) {
   const a = Number(userIdA);
@@ -544,6 +571,20 @@ async function ensureMysqlSeeded() {
         body TEXT NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_room_created (room_key, created_at)
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS contact_inquiries (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NULL,
+        full_name VARCHAR(100) NOT NULL,
+        email VARCHAR(100) NOT NULL,
+        phone VARCHAR(30),
+        topic VARCHAR(80) NOT NULL,
+        subject VARCHAR(150) NOT NULL,
+        message TEXT NOT NULL,
+        status VARCHAR(30) DEFAULT 'Received',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       )
     `);
     const [[{ cnt }]] = await pool.query("SELECT COUNT(*) AS cnt FROM alumni");
@@ -804,6 +845,95 @@ async function getRoomSummariesForUser(userId) {
   return Object.fromEntries(lastByRoom.entries());
 }
 
+async function getContactInquiries(userId = null) {
+  if (!useMock) {
+    try {
+      await ensureMysqlSeeded();
+      if (!useMock) {
+        const [rows] = userId
+          ? await pool.query(
+              "SELECT * FROM contact_inquiries WHERE user_id = ? OR user_id IS NULL ORDER BY id DESC LIMIT 20",
+              [Number(userId)]
+            )
+          : await pool.query("SELECT * FROM contact_inquiries ORDER BY id DESC LIMIT 10");
+        return rows.map((r) => ({
+          ...r,
+          created_at: new Date(r.created_at).toISOString(),
+        }));
+      }
+    } catch (err) {
+      if (FALLBACK_CODES.has(err.code) || !err.code) {
+        useMock = true;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const list = userId
+    ? mockInquiries.filter((i) => Number(i.user_id) === Number(userId))
+    : mockInquiries;
+  return [...list]
+    .sort((a, b) => b.id - a.id)
+    .slice(0, 15)
+    .map((i) => ({
+      ...i,
+      created_at: new Date(i.created_at).toISOString(),
+    }));
+}
+
+async function addContactInquiry({ userId, full_name, email, phone, topic, subject, message }) {
+  const createdAt = new Date();
+  if (!useMock) {
+    try {
+      await ensureMysqlSeeded();
+      if (!useMock) {
+        const [result] = await pool.query(
+          `INSERT INTO contact_inquiries (user_id, full_name, email, phone, topic, subject, message, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'Received', ?)`,
+          [userId || null, full_name, email, phone || "", topic, subject, message, createdAt]
+        );
+        return {
+          id: result.insertId,
+          user_id: userId || null,
+          full_name,
+          email,
+          phone: phone || "",
+          topic,
+          subject,
+          message,
+          status: "Received",
+          created_at: createdAt.toISOString(),
+        };
+      }
+    } catch (err) {
+      if (FALLBACK_CODES.has(err.code) || !err.code) {
+        useMock = true;
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  const record = {
+    id: nextInquiryId++,
+    user_id: userId ? Number(userId) : null,
+    full_name,
+    email,
+    phone: phone || "",
+    topic,
+    subject,
+    message,
+    status: "Received",
+    created_at: createdAt,
+  };
+  mockInquiries.push(record);
+  return {
+    ...record,
+    created_at: record.created_at.toISOString(),
+  };
+}
+
 module.exports = {
   CHANNELS,
   dmRoomKey,
@@ -815,4 +945,6 @@ module.exports = {
   getChatMessages,
   addChatMessage,
   getRoomSummariesForUser,
+  getContactInquiries,
+  addContactInquiry,
 };

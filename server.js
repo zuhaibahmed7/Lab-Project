@@ -120,6 +120,29 @@ async function sendRegistrationEmails(alumnus, loginUrl) {
   });
 }
 
+async function sendContactEmail(inquiry) {
+  const { user, pass, notifyTo } = getMailConfig();
+  if (!user || !pass || !notifyTo) {
+    console.log(`[SMTP] Skipping contact inquiry email for ${inquiry.email}`);
+    return;
+  }
+  const transporter = createTransporter(user, pass);
+  await transporter.sendMail({
+    from: `"AlumniConnect · Contact" <${user}>`,
+    to: notifyTo,
+    replyTo: inquiry.email,
+    subject: `[${inquiry.topic}] ${inquiry.subject}`,
+    text:
+      `New contact inquiry on AlumniConnect:\n\n` +
+      `Name: ${inquiry.full_name}\n` +
+      `Email: ${inquiry.email}\n` +
+      `Phone: ${inquiry.phone || "N/A"}\n` +
+      `Topic: ${inquiry.topic}\n` +
+      `Subject: ${inquiry.subject}\n\n` +
+      `Message:\n${inquiry.message}\n`,
+  });
+}
+
 function verifySmtpOnStartup() {
   const { user, pass, notifyTo } = getMailConfig();
   if (!user || !pass) {
@@ -497,6 +520,139 @@ app.post(
     );
 
     res.redirect("/profile?updated=1");
+  })
+);
+
+// ---- Contact Alumni Office & Inquiries ----
+const OFFICE_CONTACTS = [
+  {
+    title: "Alumni Relations Office",
+    email: "alumni@iba-suk.edu.pk",
+    phone: "+92-71-5644200",
+    hours: "Mon–Fri · 09:00–17:00 PKT",
+    location: "Admin Block, Ground Floor · Sukkur IBA Campus",
+  },
+  {
+    title: "Career & Placement Cell",
+    email: "careers@iba-suk.edu.pk",
+    phone: "+92-71-5644235",
+    hours: "Mon–Fri · 09:00–16:30 PKT",
+    location: "Student Facilitation Center · Room 104",
+  },
+  {
+    title: "Regional Chapters Desk",
+    email: "chapters@alumni.iba.edu.pk",
+    phone: "+92-300-8241910",
+    hours: "Karachi · Lahore · Islamabad · Dubai",
+    location: "Nisar Ahmed Siddiqui Road, Sukkur 65200",
+  },
+];
+
+app.get(
+  "/contact",
+  wrap(async (req, res) => {
+    let prefill = {
+      full_name: "",
+      email: "",
+      phone: "",
+      topic: "General Inquiry",
+      subject: "",
+      message: "",
+    };
+
+    if (req.session.userId) {
+      const [rows] = await db.query(
+        "SELECT full_name, email, phone FROM alumni WHERE id = ?",
+        [Number(req.session.userId)]
+      );
+      if (rows[0]) {
+        prefill.full_name = rows[0].full_name || "";
+        prefill.email = rows[0].email || "";
+        prefill.phone = rows[0].phone || "";
+      }
+    }
+
+    const inquiries = req.session.userId
+      ? await db.getContactInquiries(Number(req.session.userId))
+      : [];
+
+    res.render("contact", {
+      active: "contact",
+      officeContacts: OFFICE_CONTACTS,
+      inquiries,
+      formData: prefill,
+      error: null,
+      sent: req.query.sent === "1",
+    });
+  })
+);
+
+app.post(
+  "/contact",
+  wrap(async (req, res) => {
+    const formData = {
+      full_name: (req.body.full_name || "").toString().trim().slice(0, 100),
+      email: (req.body.email || "").toString().trim().slice(0, 100),
+      phone: (req.body.phone || "").toString().trim().slice(0, 30),
+      topic: (req.body.topic || "General Inquiry").toString().trim().slice(0, 80),
+      subject: (req.body.subject || "").toString().trim().slice(0, 150),
+      message: (req.body.message || "").toString().trim().slice(0, 2000),
+    };
+
+    const inquiries = req.session.userId
+      ? await db.getContactInquiries(Number(req.session.userId))
+      : [];
+
+    if (!formData.full_name || !formData.email || !formData.subject || !formData.message) {
+      return res.status(400).render("contact", {
+        active: "contact",
+        officeContacts: OFFICE_CONTACTS,
+        inquiries,
+        formData,
+        error: "Please fill in your name, email address, subject, and message.",
+        sent: false,
+      });
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
+      return res.status(400).render("contact", {
+        active: "contact",
+        officeContacts: OFFICE_CONTACTS,
+        inquiries,
+        formData,
+        error: "Please enter a valid email address.",
+        sent: false,
+      });
+    }
+
+    const saved = await db.addContactInquiry({
+      userId: req.session.userId ? Number(req.session.userId) : null,
+      ...formData,
+    });
+
+    sendContactEmail(saved).catch((err) =>
+      console.error("Contact email failed:", err.message)
+    );
+
+    if (!req.session.userId) {
+      return res.render("contact", {
+        active: "contact",
+        officeContacts: OFFICE_CONTACTS,
+        inquiries: [saved],
+        formData: {
+          full_name: "",
+          email: "",
+          phone: "",
+          topic: "General Inquiry",
+          subject: "",
+          message: "",
+        },
+        error: null,
+        sent: true,
+      });
+    }
+
+    res.redirect("/contact?sent=1");
   })
 );
 

@@ -2368,6 +2368,154 @@ textarea:focus {
 }
 
 /* ============================================
+   Contact & Inquiries
+   ============================================ */
+
+.contact-grid {
+  display: grid;
+  grid-template-columns: 1.3fr 0.85fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.contact-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 24px 28px 28px;
+  box-shadow: var(--shadow-sm);
+}
+
+.contact-side {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.contact-submit-row {
+  display: flex;
+  flex-direction: row !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.form-alert-success {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  margin-bottom: 18px;
+  border-radius: var(--radius-sm);
+  background-color: var(--success-bg);
+  border: 1px solid var(--success-border);
+  color: var(--success);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.office-contact-list,
+.inquiry-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.office-contact-item,
+.inquiry-item {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.office-contact-item:first-child,
+.inquiry-item:first-child {
+  padding-top: 2px;
+}
+
+.office-contact-item:last-child,
+.inquiry-item:last-child {
+  padding-bottom: 2px;
+  border-bottom: none;
+}
+
+.office-contact-item h3 {
+  font-family: var(--font-sans);
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--navy);
+  margin-bottom: 3px;
+}
+
+.office-contact-loc {
+  font-size: 0.83rem;
+  color: var(--ink-secondary);
+  margin-bottom: 6px;
+}
+
+.office-contact-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.84rem;
+  margin-bottom: 4px;
+}
+
+.office-contact-links a {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.office-contact-links a:hover {
+  text-decoration: underline;
+}
+
+.office-contact-hours {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.inquiry-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 3px;
+}
+
+.inquiry-subject {
+  font-size: 0.89rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.inquiry-status {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--success);
+  flex-shrink: 0;
+}
+
+.inquiry-meta {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inquiry-body {
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+/* ============================================
    Footer
    ============================================ */
 
@@ -2411,7 +2559,8 @@ footer.site-footer {
    ============================================ */
 
 @media (max-width: 1120px) {
-  .dashboard-grid {
+  .dashboard-grid,
+  .contact-grid {
     grid-template-columns: 1fr;
   }
 

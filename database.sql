@@ -31,3 +31,16 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   INDEX idx_room_created (room_key, created_at)
 );
+
+CREATE TABLE IF NOT EXISTS contact_inquiries (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NULL,
+  full_name VARCHAR(100) NOT NULL,
+  email VARCHAR(100) NOT NULL,
+  phone VARCHAR(30),
+  topic VARCHAR(80) NOT NULL,
+  subject VARCHAR(150) NOT NULL,
+  message TEXT NOT NULL,
+  status VARCHAR(30) DEFAULT 'Received',
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
