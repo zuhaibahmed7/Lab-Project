@@ -1,0 +1,218 @@
+<%- include('partials/header', { title: 'Messages' }) %>
+  <%
+    const myId = Number(currentUser.id);
+    function makeDmKey(otherId) {
+      const a = Math.min(myId, Number(otherId));
+      const b = Math.max(myId, Number(otherId));
+      return "dm:" + a + ":" + b;
+    }
+    const activeChannel = channels.find(c => c.key === activeRoom) || null;
+    let activePeer = null;
+    if (!activeChannel && activeRoom.startsWith("dm:")) {
+      const parts = activeRoom.split(":");
+      const otherId = Number(parts[1]) === myId ? Number(parts[2]) : Number(parts[1]);
+      activePeer = peers.find(p => Number(p.id) === otherId) || null;
+    }
+    const activePeerOnline = activePeer ? onlineUserIds.includes(Number(activePeer.id)) : false;
+  %>
+  <main class="chat-workspace" id="chatWorkspace">
+    <div class="chat-topbar">
+      <div class="chat-topbar-brand">
+        <h1>Messages</h1>
+        <span class="ws-status" id="wsStatus" data-state="connecting">Connecting</span>
+      </div>
+
+      <div class="chat-topbar-search">
+        <div class="chat-search-wrap">
+          <svg class="chat-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="search" id="rosterFilterInput" placeholder="Search users by name..." aria-label="Search users by name">
+          <button type="button" class="chat-search-clear is-hidden" id="clearRosterFilterBtn" aria-label="Clear search">Clear</button>
+        </div>
+        <span class="chat-search-count" id="peerSearchCount"><%= peers.length %> users</span>
+      </div>
+
+      <button type="button" class="btn btn-secondary btn-sm chat-mobile-roster-btn" id="mobileRosterBtn">Users &amp; Channels</button>
+    </div>
+
+    <div class="chat-body">
+      <aside class="chat-roster" id="chatRoster" aria-label="Conversations">
+        <div class="chat-roster-scroll">
+        <div class="roster-group">
+          <div class="roster-group-label">Channels</div>
+          <ul class="roster-list" id="channelList">
+            <% channels.forEach(c => { %>
+              <% const summary = roomSummaries[c.key]; %>
+              <li>
+                <button
+                  type="button"
+                  class="roster-item <%= activeRoom === c.key ? 'active' : '' %>"
+                  data-room-key="<%= c.key %>"
+                  data-room-type="channel"
+                  data-room-name="<%= c.name %>"
+                  data-room-desc="<%= c.description %>"
+                  data-search-text="<%= (c.name + ' ' + c.slug + ' ' + c.description).toLowerCase() %>"
+                >
+                  <span class="roster-hash" aria-hidden="true">#</span>
+                  <span class="roster-item-body">
+                    <span class="roster-item-top">
+                      <span class="roster-item-title"><%= c.name %></span>
+                      <span class="roster-unread is-hidden" data-unread-for="<%= c.key %>">0</span>
+                    </span>
+                    <span class="roster-item-preview" data-preview-for="<%= c.key %>">
+                      <%= summary ? summary.sender_name.split(' ')[0] + ': ' + summary.body : c.description %>
+                    </span>
+                  </span>
+                </button>
+              </li>
+            <% }) %>
+          </ul>
+        </div>
+
+        <div class="roster-group">
+          <% const initialOnlinePeerCount = peers.filter(p => onlineUserIds.includes(Number(p.id))).length; %>
+          <div class="roster-group-label roster-group-label-split">
+            <span>Direct Messages (<%= peers.length %>)</span>
+            <span class="roster-online-count" id="onlinePeerCount"><%= initialOnlinePeerCount %> online</span>
+          </div>
+          <ul class="roster-list" id="peerList">
+            <% peers.forEach(p => { %>
+              <% const dmKey = makeDmKey(p.id); %>
+              <% const isOnline = onlineUserIds.includes(Number(p.id)); %>
+              <% const summary = roomSummaries[dmKey]; %>
+              <li>
+                <button
+                  type="button"
+                  class="roster-item <%= activeRoom === dmKey ? 'active' : '' %>"
+                  data-room-key="<%= dmKey %>"
+                  data-room-type="dm"
+                  data-peer-id="<%= p.id %>"
+                  data-peer-name="<%= p.full_name %>"
+                  data-peer-meta="<%= (p.current_job || p.department) + (p.company ? ' at ' + p.company : '') + ' · Batch ' + p.graduation_year %>"
+                  data-search-text="<%= (p.full_name + ' ' + (p.department || '') + ' ' + (p.company || '') + ' ' + (p.city || '')).toLowerCase() %>"
+                >
+                  <span class="roster-avatar-wrap" aria-hidden="true">
+                    <span class="roster-avatar"><%= p.full_name.charAt(0).toUpperCase() %></span>
+                    <span class="presence-dot <%= isOnline ? 'online' : 'offline' %>" data-presence-user="<%= p.id %>" title="<%= isOnline ? 'Online' : 'Offline' %>"></span>
+                  </span>
+                  <span class="roster-item-body">
+                    <span class="roster-item-top">
+                      <span class="roster-item-title"><%= p.full_name %></span>
+                      <span class="roster-item-status-wrap">
+                        <span class="presence-status-label <%= isOnline ? 'online' : 'offline' %>" data-presence-label="<%= p.id %>"><%= isOnline ? 'Online' : 'Offline' %></span>
+                        <span class="roster-unread is-hidden" data-unread-for="<%= dmKey %>">0</span>
+                      </span>
+                    </span>
+                    <span class="roster-item-preview" data-preview-for="<%= dmKey %>">
+                      <%= summary ? summary.sender_name.split(' ')[0] + ': ' + summary.body : (p.current_job || p.department) + ' · ' + p.city %>
+                    </span>
+                  </span>
+                </button>
+              </li>
+            <% }) %>
+          </ul>
+          <div class="roster-empty-state is-hidden" id="peerEmptyState">
+            <p id="peerEmptyText">No users matched your search.</p>
+            <button type="button" class="btn btn-secondary btn-sm" id="resetPeerSearchBtn">Reset search</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <section class="chat-thread" aria-label="Active conversation">
+      <header class="chat-thread-header">
+        <div class="chat-thread-title-group">
+          <div>
+            <h2 id="threadTitle">
+              <% if (activeChannel) { %>
+                # <%= activeChannel.name %>
+              <% } else if (activePeer) { %>
+                <%= activePeer.full_name %>
+              <% } %>
+            </h2>
+            <p class="chat-thread-subtitle" id="threadSubtitle">
+              <% if (activeChannel) { %>
+                <%= activeChannel.description %>
+              <% } else if (activePeer) { %>
+                <%= (activePeer.current_job || activePeer.department) + (activePeer.company ? ' at ' + activePeer.company : '') + ' · Batch ' + activePeer.graduation_year %>
+                <span id="threadPresenceText" class="thread-presence <%= activePeerOnline ? 'online' : 'offline' %>">
+                  · <span class="presence-inline-dot" aria-hidden="true"></span><span><%= activePeerOnline ? 'Online' : 'Offline' %></span>
+                </span>
+              <% } %>
+            </p>
+          </div>
+        </div>
+
+        <div class="chat-thread-actions" id="threadActions">
+          <% if (activePeer) { %>
+            <a href="/profile/<%= activePeer.id %>" class="btn btn-secondary btn-sm" id="threadProfileLink">View Profile</a>
+          <% } else { %>
+            <a href="/alumni" class="btn btn-secondary btn-sm" id="threadProfileLink">Browse Directory</a>
+          <% } %>
+        </div>
+      </header>
+
+      <div class="chat-messages" id="chatMessages" role="log" aria-live="polite">
+        <% if (initialMessages.length) { %>
+          <% initialMessages.forEach(m => { %>
+            <% const mine = Number(m.sender_id) === myId; %>
+            <% const senderOnline = onlineUserIds.includes(Number(m.sender_id)); %>
+            <div class="chat-msg <%= mine ? 'mine' : 'theirs' %>" data-msg-id="<%= m.id %>">
+              <div class="chat-msg-avatar-wrap" aria-hidden="true">
+                <div class="chat-msg-avatar"><%= m.sender_name.charAt(0).toUpperCase() %></div>
+                <span class="presence-dot <%= senderOnline ? 'online' : 'offline' %>" data-presence-user="<%= m.sender_id %>" title="<%= senderOnline ? 'Online' : 'Offline' %>"></span>
+              </div>
+              <div class="chat-msg-content">
+                <div class="chat-msg-meta">
+                  <span class="chat-msg-author"><%= m.sender_name %></span>
+                  <time class="chat-msg-time" datetime="<%= m.created_at %>" title="<%= new Date(m.created_at).toISOString() %>"><%= new Date(m.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) %></time>
+                </div>
+                <div class="chat-msg-bubble"><%= m.body %></div>
+              </div>
+            </div>
+          <% }) %>
+        <% } else { %>
+          <div class="chat-empty-state" id="chatEmptyState">
+            <h3>Start the conversation</h3>
+            <p>Messages sent here are delivered in real time and saved for everyone in this thread.</p>
+          </div>
+        <% } %>
+      </div>
+
+      <div class="chat-typing-bar" id="chatTypingBar" aria-live="polite"></div>
+
+      <form class="chat-composer" id="chatComposer">
+        <textarea
+          id="chatInput"
+          rows="1"
+          maxlength="2000"
+          placeholder="<%= activeChannel ? 'Message #' + activeChannel.slug : (activePeer ? 'Message ' + activePeer.full_name : 'Write a message...') %>"
+          aria-label="Message input"
+          required
+        ></textarea>
+        <button type="submit" class="btn btn-primary" id="chatSendBtn">Send</button>
+      </form>
+    </section>
+    </div>
+  </main>
+
+  <script id="chatBootstrap" type="application/json"><%- JSON.stringify({
+    currentUser: { id: myId, name: currentUser.name },
+    activeRoom,
+    onlineUserIds,
+    channels,
+    peers: peers.map(p => ({
+      id: Number(p.id),
+      full_name: p.full_name,
+      department: p.department,
+      graduation_year: p.graduation_year,
+      current_job: p.current_job,
+      company: p.company,
+      city: p.city
+    })),
+    initialMessages
+  }).replace(/</g, '\\u003c') %></script>
+  <script src="/js/chat.js" defer></script>
+<%- include('partials/footer') %>

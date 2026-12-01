@@ -17,6 +17,17 @@ CREATE TABLE IF NOT EXISTS alumni (
   city VARCHAR(100) NOT NULL,
   country VARCHAR(100) NOT NULL,
   address TEXT,
+  bio TEXT,
   password VARCHAR(255) NOT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  room_key VARCHAR(100) NOT NULL,
+  sender_id INT NOT NULL,
+  sender_name VARCHAR(100) NOT NULL,
+  body TEXT NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_room_created (room_key, created_at)
 );

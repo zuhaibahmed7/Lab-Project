@@ -1,4 +1,4 @@
-<%- include('partials/header') %>
+<%- include('partials/header', { title: title || 'Notice' }) %>
   <main class="page-shell">
     <section class="message-card">
       <div class="status-indicator <%= type %>">
@@ -23,7 +23,7 @@
       <div class="profile-actions">
         <% if (type === "success") { %>
           <a class="btn btn-primary" href="/alumni">View Alumni Directory</a>
-          <a class="btn btn-secondary" href="/">Go to Dashboard</a>
+          <a class="btn btn-secondary" href="/chat">Open Messages</a>
         <% } else { %>
           <a class="btn btn-primary" href="/register">Back to Registration</a>
           <a class="btn btn-secondary" href="/login">Sign In</a>

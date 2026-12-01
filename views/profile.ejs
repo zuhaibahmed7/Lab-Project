@@ -1,6 +1,12 @@
-<%- include('partials/header', { title: 'Profile' }) %>
+<%- include('partials/header', { title: person ? person.full_name : 'Profile' }) %>
   <main class="page-shell">
     <% if (person) { %>
+      <% if (typeof updated !== "undefined" && updated) { %>
+        <div class="profile-banner-success" role="status">
+          Profile details updated successfully.
+        </div>
+      <% } %>
+
       <section class="profile-dossier">
         <div class="profile-top">
           <div class="profile-identity">
@@ -11,16 +17,28 @@
                 <%= person.current_job || "Alumnus" %><%= person.company ? " at " + person.company : "" %>
               </p>
               <p class="profile-meta-line">
-                Batch <%= person.graduation_year %> · <%= person.degree %> · <%= person.city %>, <%= person.country %>
+                Batch <%= person.graduation_year %> · <%= person.degree %> · <%= person.city %>, <%= person.country %><% if (typeof isOnline !== "undefined" && isOnline) { %> · <span class="presence-text">Online now</span><% } %>
               </p>
             </div>
           </div>
 
           <div class="profile-actions">
             <a class="btn btn-secondary" href="/alumni">Back to Directory</a>
-            <a class="btn btn-primary" href="mailto:<%= person.email %>">Send Email</a>
+            <% if (isOwnProfile) { %>
+              <button type="button" class="btn btn-primary" id="toggleEditProfileBtn" aria-expanded="false">Edit Profile</button>
+            <% } else { %>
+              <a class="btn btn-secondary" href="mailto:<%= person.email %>">Send Email</a>
+              <a class="btn btn-primary" href="/chat?user=<%= person.id %>">Message <%= person.full_name.split(' ')[0] %></a>
+            <% } %>
           </div>
         </div>
+
+        <% if (person.bio) { %>
+          <div class="profile-bio-band">
+            <h2>About</h2>
+            <p><%= person.bio %></p>
+          </div>
+        <% } %>
 
         <div class="profile-grid">
           <div class="profile-section">
@@ -40,7 +58,7 @@
               </div>
               <div class="detail-row">
                 <dt>Student ID</dt>
-                <dd><%= person.student_id %></dd>
+                <dd class="mono-value"><%= person.student_id %></dd>
               </div>
             </dl>
           </div>
@@ -54,7 +72,7 @@
               </div>
               <div class="detail-row">
                 <dt>Phone</dt>
-                <dd><%= person.phone %></dd>
+                <dd class="mono-value"><%= person.phone %></dd>
               </div>
               <div class="detail-row">
                 <dt>Location</dt>
@@ -69,6 +87,49 @@
             </dl>
           </div>
         </div>
+
+        <% if (isOwnProfile) { %>
+          <div class="profile-edit-panel is-hidden" id="profileEditPanel">
+            <div class="profile-edit-header">
+              <h2>Update your profile</h2>
+              <p>Keep your current role, location, and bio up to date for fellow graduates.</p>
+            </div>
+            <form action="/profile" method="post" class="form-grid">
+              <div class="field">
+                <label for="edit_current_job">Current Job / Designation</label>
+                <input type="text" id="edit_current_job" name="current_job" value="<%= person.current_job || '' %>">
+              </div>
+              <div class="field">
+                <label for="edit_company">Organization</label>
+                <input type="text" id="edit_company" name="company" value="<%= person.company || '' %>">
+              </div>
+              <div class="field">
+                <label for="edit_phone">Phone</label>
+                <input type="text" id="edit_phone" name="phone" value="<%= person.phone || '' %>" required>
+              </div>
+              <div class="field">
+                <label for="edit_city">City</label>
+                <input type="text" id="edit_city" name="city" value="<%= person.city || '' %>" required>
+              </div>
+              <div class="field">
+                <label for="edit_country">Country</label>
+                <input type="text" id="edit_country" name="country" value="<%= person.country || '' %>" required>
+              </div>
+              <div class="field">
+                <label for="edit_address">Address</label>
+                <input type="text" id="edit_address" name="address" value="<%= person.address || '' %>">
+              </div>
+              <div class="field field-full">
+                <label for="edit_bio">About / Bio</label>
+                <textarea id="edit_bio" name="bio" rows="3"><%= person.bio || '' %></textarea>
+              </div>
+              <div class="field field-full profile-edit-actions">
+                <button type="button" class="btn btn-secondary" id="cancelEditProfileBtn">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save Changes</button>
+              </div>
+            </form>
+          </div>
+        <% } %>
       </section>
     <% } else { %>
       <section class="message-card">
@@ -82,4 +143,24 @@
       </section>
     <% } %>
   </main>
+  <script>
+    (function () {
+      var toggleBtn = document.getElementById("toggleEditProfileBtn");
+      var cancelBtn = document.getElementById("cancelEditProfileBtn");
+      var panel = document.getElementById("profileEditPanel");
+      if (!toggleBtn || !panel) return;
+      function setOpen(open) {
+        panel.classList.toggle("is-hidden", !open);
+        toggleBtn.setAttribute("aria-expanded", String(open));
+      }
+      toggleBtn.addEventListener("click", function () {
+        setOpen(panel.classList.contains("is-hidden"));
+      });
+      if (cancelBtn) {
+        cancelBtn.addEventListener("click", function () {
+          setOpen(false);
+        });
+      }
+    })();
+  </script>
 <%- include('partials/footer') %>

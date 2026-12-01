@@ -3,15 +3,15 @@
     <section class="dashboard-hero">
       <div class="hero-copy">
         <p class="hero-kicker">Sukkur IBA University · <%= currentUser && currentUser.name ? 'Signed in as ' + currentUser.name : 'Graduate Records' %></p>
-        <h1>Alumni dashboard</h1>
-        <p class="hero-subtitle">Track registered graduates across departments and cities, inspect recent additions, and explore individual alumni dossiers.</p>
+        <h1>Alumni network overview</h1>
+        <p class="hero-subtitle">Track registered graduates across departments and chapters, inspect recent profiles, and connect directly through real-time alumni channels.</p>
         <div class="hero-actions">
           <a href="/alumni" class="btn btn-primary">Browse Directory</a>
-          <a href="/register" class="btn btn-secondary">Register Alumnus</a>
+          <a href="/chat" class="btn btn-secondary">Open Messages</a>
         </div>
       </div>
       <div class="hero-media">
-        <img src="/assets/aistudio/image_0aa5a6e2.png" alt="Sukkur IBA University campus" referrerpolicy="no-referrer" onerror="this.style.display='none'">
+        <img src="/assets/aistudio/image_0aa5a6e2.png" alt="Sukkur IBA University campus" referrerpolicy="no-referrer" onerror="this.src='/images/campus_courtyard_hero_1795770575950.jpg'">
         <div class="hero-media-scrim">
           <span class="hero-media-caption">AlumniConnect · Official Graduate Directory</span>
         </div>
@@ -39,41 +39,102 @@
       </div>
     </section>
 
-    <section class="dashboard-section">
-      <div class="section-header">
-        <h2>Recently registered</h2>
-        <a href="/alumni" class="section-link">View all alumni</a>
+    <section class="dashboard-grid">
+      <div class="dashboard-panel">
+        <div class="section-header">
+          <h2>Recently registered</h2>
+          <a href="/alumni" class="section-link">View all alumni</a>
+        </div>
+
+        <div class="table-card">
+          <% if (latest.length) { %>
+            <table>
+              <thead>
+                <tr>
+                  <th>Alumnus</th>
+                  <th>Batch</th>
+                  <th>Department</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                <% latest.forEach(r => { %>
+                  <tr>
+                    <td class="cell-primary" data-label="Alumnus">
+                      <a href="/profile/<%= r.id %>" class="table-person-link"><%= r.full_name %></a>
+                      <% if (r.current_job || r.company) { %>
+                        <div class="table-person-sub">
+                          <%= r.current_job || 'Alumnus' %><%= r.company ? ' · ' + r.company : '' %>
+                        </div>
+                      <% } %>
+                    </td>
+                    <td data-label="Batch"><%= r.graduation_year %></td>
+                    <td data-label="Department"><%= r.department %></td>
+                    <td data-label="Actions" class="table-actions-cell">
+                      <a href="/profile/<%= r.id %>">Profile</a>
+                      <% if (!currentUser || Number(r.id) !== Number(currentUser.id)) { %>
+                        <span aria-hidden="true" class="action-sep">·</span>
+                        <a href="/chat?user=<%= r.id %>">Message</a>
+                      <% } %>
+                    </td>
+                  </tr>
+                <% }) %>
+              </tbody>
+            </table>
+          <% } else { %>
+            <div class="table-empty">
+              <p>No alumni records have been added yet.</p>
+              <a href="/register" class="btn btn-primary">Register first alumnus</a>
+            </div>
+          <% } %>
+        </div>
       </div>
 
-      <div class="table-card">
-        <% if (latest.length) { %>
-          <table>
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Batch</th>
-                <th>Department</th>
-                <th>Profile</th>
-              </tr>
-            </thead>
-            <tbody>
-              <% latest.forEach(r => { %>
-                <tr>
-                  <td class="cell-primary" data-label="Name"><a href="/profile/<%= r.id %>"><%= r.full_name %></a></td>
-                  <td data-label="Batch"><%= r.graduation_year %></td>
-                  <td data-label="Department"><%= r.department %></td>
-                  <td data-label="Profile"><a href="/profile/<%= r.id %>">View dossier</a></td>
-                </tr>
-              <% }) %>
-            </tbody>
-          </table>
-        <% } else { %>
-          <div class="table-empty">
-            <p>No alumni records have been added yet.</p>
-            <a href="/register" class="btn btn-primary">Register first alumnus</a>
+      <aside class="dashboard-side">
+        <div class="side-panel">
+          <div class="section-header">
+            <h2>Departments</h2>
+            <span class="section-meta"><%= s.total %> total</span>
           </div>
-        <% } %>
-      </div>
+          <% if (departments && departments.length) { %>
+            <ul class="dept-breakdown">
+              <% departments.forEach(d => { %>
+                <li>
+                  <div class="dept-row-top">
+                    <span class="dept-name"><%= d.name %></span>
+                    <span class="dept-count"><%= d.count %> (<%= d.percent %>%)</span>
+                  </div>
+                  <div class="dept-track" aria-hidden="true">
+                    <div class="dept-fill" style="width: <%= d.percent %>%"></div>
+                  </div>
+                </li>
+              <% }) %>
+            </ul>
+          <% } else { %>
+            <p class="muted-empty">No department data available yet.</p>
+          <% } %>
+        </div>
+
+        <div class="side-panel">
+          <div class="section-header">
+            <h2>Community channels</h2>
+            <a href="/chat" class="section-link">Open chat</a>
+          </div>
+          <ul class="channel-quick-list">
+            <% channels.forEach(c => { %>
+              <li>
+                <a href="/chat?room=<%= encodeURIComponent(c.key) %>" class="channel-quick-item">
+                  <span class="channel-hash" aria-hidden="true">#</span>
+                  <span class="channel-quick-copy">
+                    <span class="channel-quick-name"><%= c.name %></span>
+                    <span class="channel-quick-desc"><%= c.description %></span>
+                  </span>
+                </a>
+              </li>
+            <% }) %>
+          </ul>
+        </div>
+      </aside>
     </section>
   </main>
 <%- include('partials/footer') %>

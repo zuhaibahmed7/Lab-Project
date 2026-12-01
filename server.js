@@ -1,4 +1,5 @@
 const fs = require("fs");
+const http = require("http");
 const path = require("path");
 
 // Load .env if present (compatible with all Node.js versions)
@@ -32,6 +33,7 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const nodemailer = require("nodemailer");
 const session = require("express-session");
+const { WebSocketServer, WebSocket } = require("ws");
 const db = require("./db");
 
 function getMailConfig() {
@@ -110,7 +112,10 @@ async function sendRegistrationEmails(alumnus, loginUrl) {
     if (res.status === "fulfilled") {
       console.log(`[SMTP] Sent ${label}`);
     } else {
-      console.error(`[SMTP] Failed ${label}:`, res.reason && res.reason.message ? res.reason.message : res.reason);
+      console.error(
+        `[SMTP] Failed ${label}:`,
+        res.reason && res.reason.message ? res.reason.message : res.reason
+      );
     }
   });
 }
@@ -135,22 +140,35 @@ function verifySmtpOnStartup() {
 }
 
 const app = express();
+app.set("trust proxy", 1);
 app.set("view engine", "ejs");
 app.set("views", path.join(__dirname, "views"));
-app.use(express.urlencoded({ extended: false })); // read POST form data
-app.use(express.static(path.join(__dirname, "public"))); // css & images
-app.use(
-  session({
-    secret: process.env.SESSION_SECRET || "alumni-connect-dev-secret",
-    resave: false,
-    saveUninitialized: false,
-    cookie: { httpOnly: true, sameSite: "lax", maxAge: 24 * 60 * 60 * 1000 },
-  })
-);
+app.use(express.urlencoded({ extended: false }));
+app.use(express.json());
+app.use(express.static(path.join(__dirname, "public")));
+
+const sessionMiddleware = session({
+  secret: process.env.SESSION_SECRET || "alumni-connect-dev-secret",
+  resave: false,
+  saveUninitialized: false,
+  cookie: { httpOnly: true, sameSite: "lax", maxAge: 24 * 60 * 60 * 1000 },
+});
+
+app.use(sessionMiddleware);
 app.use((req, res, next) => {
+  if (req.secure && req.session && req.session.cookie) {
+    req.session.cookie.sameSite = "none";
+    req.session.cookie.secure = true;
+  }
   res.locals.currentUser = req.session.userId
-    ? { id: req.session.userId, name: req.session.userName }
+    ? {
+        id: Number(req.session.userId),
+        name: req.session.userName,
+        department: req.session.userDept || "",
+        graduation_year: req.session.userBatch || "",
+      }
     : null;
+  res.locals.channels = db.CHANNELS;
   next();
 });
 
@@ -160,14 +178,90 @@ const message = (res, status, title, text, type) =>
   res.status(status).render("message", { active: "register", title, text, type });
 const requireLogin = (req, res, next) => {
   if (req.session.userId) return next();
+  if (req.path.startsWith("/api/")) {
+    return res.status(401).json({ error: "Authentication required" });
+  }
   res.redirect("/login");
 };
 
-// Session: login
-app.get("/login", (req, res) => {
-  if (req.session.userId) return res.redirect("/");
-  res.render("login", { active: "login", error: null, email: "" });
-});
+// ---- Real-Time WebSocket Presence & Chat Hub ----
+const connectedUsers = new Map(); // userId -> Set<WebSocket>
+
+function getOnlineUserIds() {
+  return Array.from(connectedUsers.keys());
+}
+
+function canAccessRoom(userId, roomKey) {
+  if (!roomKey || typeof roomKey !== "string") return false;
+  if (db.isValidChannel(roomKey)) return true;
+  if (roomKey.startsWith("dm:")) {
+    const parts = roomKey.split(":");
+    if (parts.length !== 3) return false;
+    const a = Number(parts[1]);
+    const b = Number(parts[2]);
+    if (!Number.isInteger(a) || !Number.isInteger(b) || a <= 0 || b <= 0 || a === b) {
+      return false;
+    }
+    return Number(userId) === a || Number(userId) === b;
+  }
+  return false;
+}
+
+function sendJson(ws, payload) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload));
+  }
+}
+
+function broadcastPresence() {
+  const payload = {
+    type: "presence:update",
+    onlineUserIds: getOnlineUserIds(),
+  };
+  for (const sockets of connectedUsers.values()) {
+    for (const client of sockets) {
+      sendJson(client, payload);
+    }
+  }
+}
+
+function broadcastChatMessage(roomKey, messageRecord, clientMsgId = null) {
+  const payload = {
+    type: "message:new",
+    roomKey,
+    clientMsgId,
+    message: messageRecord,
+  };
+
+  if (roomKey.startsWith("dm:")) {
+    const [, aStr, bStr] = roomKey.split(":");
+    const targets = new Set([Number(aStr), Number(bStr)]);
+    for (const targetId of targets) {
+      const sockets = connectedUsers.get(targetId);
+      if (!sockets) continue;
+      for (const client of sockets) {
+        sendJson(client, payload);
+      }
+    }
+    return;
+  }
+
+  for (const sockets of connectedUsers.values()) {
+    for (const client of sockets) {
+      sendJson(client, payload);
+    }
+  }
+}
+
+// ---- Session: Login & Demo Quick Sign-In ----
+app.get(
+  "/login",
+  wrap(async (req, res) => {
+    if (req.session.userId) return res.redirect("/");
+    const demoUsers = await db.getDemoHighlights();
+    res.render("login", { active: "login", error: null, email: "", demoUsers });
+  })
+);
 
 app.post(
   "/login",
@@ -175,93 +269,238 @@ app.post(
     const email = (req.body.email || "").trim();
     const password = req.body.password || "";
     if (!email || !password) {
+      const demoUsers = await db.getDemoHighlights();
       return res.status(400).render("login", {
         active: "login",
         error: "Enter both your email address and password.",
         email,
+        demoUsers,
       });
     }
     const [rows] = await db.query(
-      "SELECT id, full_name, password FROM alumni WHERE email = ?",
+      "SELECT id, full_name, department, graduation_year, password FROM alumni WHERE email = ?",
       [email]
     );
     const user = rows[0];
     const ok = user && (await bcrypt.compare(password, user.password));
     if (!ok) {
+      const demoUsers = await db.getDemoHighlights();
       return res.status(401).render("login", {
         active: "login",
         error: "Email or password is incorrect.",
         email,
+        demoUsers,
       });
     }
     req.session.userId = user.id;
     req.session.userName = user.full_name;
+    req.session.userDept = user.department;
+    req.session.userBatch = user.graduation_year;
     res.redirect("/");
   })
 );
 
-// Session: logout
+app.post(
+  "/login/demo",
+  wrap(async (req, res) => {
+    const demoId = parseInt(req.body.userId, 10);
+    if (!(demoId > 0)) return res.redirect("/login");
+    const [rows] = await db.query(
+      "SELECT id, full_name, email, department, graduation_year FROM alumni WHERE id = ?",
+      [demoId]
+    );
+    const user = rows[0];
+    if (!user || !String(user.email || "").endsWith("@alumni.iba.edu.pk")) {
+      return res.redirect("/login");
+    }
+    req.session.userId = user.id;
+    req.session.userName = user.full_name;
+    req.session.userDept = user.department;
+    req.session.userBatch = user.graduation_year;
+    res.redirect("/");
+  })
+);
+
 app.get("/logout", (req, res) => {
   req.session.destroy(() => res.redirect("/login"));
 });
 
-// Dashboard: statistics + latest 5 registrations
+// ---- Dashboard ----
 app.get(
   "/",
   requireLogin,
   wrap(async (req, res) => {
-    const [[s]] = await db.query(
-      `SELECT COUNT(*) AS total, COUNT(DISTINCT department) AS depts,
-              COUNT(DISTINCT city) AS cities,
-              COALESCE(SUM(created_at >= NOW() - INTERVAL 7 DAY), 0) AS recent
-       FROM alumni`
-    );
-    const [latest] = await db.query(
-      "SELECT id, full_name, graduation_year, department FROM alumni ORDER BY id DESC LIMIT 5"
-    );
-    res.render("index", { active: "dashboard", s, latest });
+    const { s, latest, departments } = await db.getDashboardData();
+    const onlineCount = getOnlineUserIds().length;
+    res.render("index", {
+      active: "dashboard",
+      s,
+      latest,
+      departments,
+      onlineCount,
+    });
   })
 );
 
-// Directory with search (?q=)
+// ---- Alumni & Users Directory ----
 app.get(
   "/alumni",
   requireLogin,
   wrap(async (req, res) => {
     const q = (req.query.q || "").trim();
-    const cols = "id, full_name, graduation_year, department, company, city";
-    let rows;
-    if (q) {
-      const like = `%${q}%`;
-      [rows] = await db.query(
-        `SELECT ${cols} FROM alumni
-         WHERE full_name LIKE ? OR department LIKE ? OR graduation_year LIKE ?
-            OR company LIKE ? OR city LIKE ? ORDER BY id DESC`,
-        [like, like, like, like, like]
-      );
-    } else {
-      [rows] = await db.query(`SELECT ${cols} FROM alumni ORDER BY id DESC`);
-    }
-    res.render("alumni", { active: "alumni", q, rows });
+    const department = (req.query.department || "").trim();
+    const year = (req.query.year || "").trim();
+    const viewMode = req.query.view === "cards" ? "cards" : "table";
+
+    const { rows, departments, years } = await db.getDirectory({ q, department, year });
+    res.render("alumni", {
+      active: "alumni",
+      q,
+      department,
+      year,
+      viewMode,
+      rows,
+      departments,
+      years,
+      onlineUserIds: getOnlineUserIds(),
+    });
   })
 );
 
-// Profile: /profile/:id, or current logged-in alumnus when no id is given
+// ---- Real-Time Chat Workspace ----
+app.get(
+  "/chat",
+  requireLogin,
+  wrap(async (req, res) => {
+    const myId = Number(req.session.userId);
+    const { rows: allAlumni } = await db.getDirectory();
+    const peers = allAlumni.filter((a) => Number(a.id) !== myId);
+
+    let activeRoom = "channel:general";
+    const requestedUserId = parseInt(req.query.user, 10);
+    const requestedRoom = (req.query.room || "").trim();
+
+    if (requestedUserId > 0 && requestedUserId !== myId) {
+      const exists = peers.some((p) => Number(p.id) === requestedUserId);
+      if (exists) {
+        activeRoom = db.dmRoomKey(myId, requestedUserId);
+      }
+    } else if (requestedRoom && canAccessRoom(myId, requestedRoom)) {
+      activeRoom = requestedRoom;
+    }
+
+    const initialMessages = await db.getChatMessages(activeRoom, 100);
+    const roomSummaries = await db.getRoomSummariesForUser(myId);
+
+    res.render("chat", {
+      active: "chat",
+      peers,
+      activeRoom,
+      initialMessages,
+      roomSummaries,
+      onlineUserIds: getOnlineUserIds(),
+    });
+  })
+);
+
+app.get(
+  "/api/chat/messages",
+  requireLogin,
+  wrap(async (req, res) => {
+    const roomKey = (req.query.room || "").trim();
+    if (!canAccessRoom(req.session.userId, roomKey)) {
+      return res.status(403).json({ error: "Access denied for this conversation" });
+    }
+    const messages = await db.getChatMessages(roomKey, 100);
+    res.json({ roomKey, messages });
+  })
+);
+
+app.post(
+  "/api/chat/messages",
+  requireLogin,
+  wrap(async (req, res) => {
+    const roomKey = (req.body.roomKey || "").trim();
+    const body = String(req.body.body || "").trim().slice(0, 2000);
+    if (!canAccessRoom(req.session.userId, roomKey)) {
+      return res.status(403).json({ error: "Access denied for this conversation" });
+    }
+    if (!body) {
+      return res.status(400).json({ error: "Message body cannot be empty" });
+    }
+    const saved = await db.addChatMessage({
+      roomKey,
+      senderId: Number(req.session.userId),
+      senderName: req.session.userName,
+      body,
+    });
+    broadcastChatMessage(roomKey, saved, req.body.clientMsgId || null);
+    res.status(201).json({ message: saved });
+  })
+);
+
+app.get("/api/presence", requireLogin, (req, res) => {
+  res.json({ onlineUserIds: getOnlineUserIds() });
+});
+
+// ---- Profile Dossier & Own Profile Update ----
 app.get(
   ["/profile", "/profile/:id"],
   requireLogin,
   wrap(async (req, res) => {
     const requestedId = parseInt(req.params.id, 10);
-    const targetId = requestedId > 0 ? requestedId : req.session.userId;
+    const targetId = requestedId > 0 ? requestedId : Number(req.session.userId);
     let [rows] = await db.query("SELECT * FROM alumni WHERE id = ?", [targetId]);
     if (!rows.length && !(requestedId > 0)) {
       [rows] = await db.query("SELECT * FROM alumni ORDER BY id DESC LIMIT 1");
     }
-    res.render("profile", { active: "profile", person: rows[0] });
+    const person = rows[0] || null;
+    const isOwnProfile = Boolean(person && Number(person.id) === Number(req.session.userId));
+    const isOnline = Boolean(person && getOnlineUserIds().includes(Number(person.id)));
+    const updated = req.query.updated === "1";
+
+    res.render("profile", {
+      active: "profile",
+      person,
+      isOwnProfile,
+      isOnline,
+      updated,
+    });
   })
 );
 
-// Registration
+app.post(
+  "/profile",
+  requireLogin,
+  wrap(async (req, res) => {
+    const phone = (req.body.phone || "").trim().slice(0, 20);
+    const current_job = (req.body.current_job || "").trim().slice(0, 150);
+    const company = (req.body.company || "").trim().slice(0, 150);
+    const city = (req.body.city || "").trim().slice(0, 100);
+    const country = (req.body.country || "").trim().slice(0, 100);
+    const address = (req.body.address || "").trim().slice(0, 500);
+    const bio = (req.body.bio || "").trim().slice(0, 600);
+
+    if (!phone || !city || !country) {
+      return message(
+        res,
+        400,
+        "Missing information",
+        "Phone, city, and country are required when updating your profile.",
+        "error"
+      );
+    }
+
+    await db.query(
+      `UPDATE alumni SET phone = ?, current_job = ?, company = ?, city = ?, country = ?, address = ?, bio = ? WHERE id = ?`,
+      [phone, current_job, company, city, country, address, bio, Number(req.session.userId)]
+    );
+
+    res.redirect("/profile?updated=1");
+  })
+);
+
+// ---- Registration ----
 app.get("/register", (req, res) =>
   res.render("register", { active: "register" })
 );
@@ -285,6 +524,7 @@ app.post(
       "city",
       "country",
       "address",
+      "bio",
       "password",
     ]) {
       f[k] = (req.body[k] || "").toString().trim();
@@ -329,9 +569,7 @@ app.post(
         "error"
       );
 
-    const [dup] = await db.query("SELECT id FROM alumni WHERE email = ?", [
-      f.email,
-    ]);
+    const [dup] = await db.query("SELECT id FROM alumni WHERE email = ?", [f.email]);
     if (dup.length)
       return message(
         res,
@@ -341,11 +579,11 @@ app.post(
         "error"
       );
 
-    const hash = await bcrypt.hash(f.password, 10); // never store plain text
+    const hash = await bcrypt.hash(f.password, 10);
     const [result] = await db.query(
       `INSERT INTO alumni (full_name, email, phone, gender, date_of_birth, student_id, degree,
-        department, graduation_year, current_job, company, city, country, address, password)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        department, graduation_year, current_job, company, city, country, address, bio, password)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         f.full_name,
         f.email,
@@ -361,12 +599,15 @@ app.post(
         f.city,
         f.country,
         f.address,
+        f.bio,
         hash,
       ]
     );
 
     req.session.userId = result.insertId;
     req.session.userName = f.full_name;
+    req.session.userDept = f.department;
+    req.session.userBatch = Number(f.graduation_year);
 
     const protocol = req.headers["x-forwarded-proto"] || req.protocol || "http";
     const host = req.get("host") || `localhost:${PORT}`;
@@ -378,9 +619,7 @@ app.post(
           `Registration emails sent (alumnus: ${f.email}, admin: ${getMailConfig().notifyTo})`
         )
       )
-      .catch((err) =>
-        console.error(`Email failed for ${f.email}:`, err.message)
-      );
+      .catch((err) => console.error(`Email failed for ${f.email}:`, err.message));
 
     message(
       res,
@@ -413,8 +652,143 @@ app.use((err, req, res, next) => {
   );
 });
 
+// ---- Attach HTTP + WebSocket Server on Same Port ----
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, "0.0.0.0", () => {
+const server = http.createServer(app);
+const wss = new WebSocketServer({ noServer: true });
+
+server.on("upgrade", (req, socket, head) => {
+  let pathname = "";
+  try {
+    pathname = new URL(req.url, "http://localhost").pathname;
+  } catch {
+    socket.destroy();
+    return;
+  }
+
+  if (pathname !== "/ws") {
+    socket.destroy();
+    return;
+  }
+
+  const noopRes = {
+    getHeader: () => undefined,
+    setHeader: () => {},
+    writeHead: () => {},
+    end: () => {},
+  };
+
+  sessionMiddleware(req, noopRes, () => {
+    if (!req.session || !req.session.userId) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit("connection", ws, req);
+    });
+  });
+});
+
+wss.on("connection", (ws, req) => {
+  const userId = Number(req.session.userId);
+  const userName = req.session.userName || "Alumnus";
+  ws.userId = userId;
+  ws.userName = userName;
+  ws.activeRoom = null;
+
+  if (!connectedUsers.has(userId)) {
+    connectedUsers.set(userId, new Set());
+  }
+  connectedUsers.get(userId).add(ws);
+  broadcastPresence();
+
+  ws.on("message", async (raw) => {
+    let data;
+    try {
+      data = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    if (!data || typeof data !== "object") return;
+
+    if (data.type === "room:join") {
+      const roomKey = String(data.roomKey || "").trim();
+      if (!canAccessRoom(userId, roomKey)) {
+        sendJson(ws, { type: "error", message: "Unauthorized room" });
+        return;
+      }
+      ws.activeRoom = roomKey;
+      try {
+        const messages = await db.getChatMessages(roomKey, 100);
+        sendJson(ws, { type: "history:sync", roomKey, messages });
+      } catch (err) {
+        console.error("WS room:join error:", err);
+      }
+      return;
+    }
+
+    if (data.type === "message:send") {
+      const roomKey = String(data.roomKey || "").trim();
+      const body = String(data.body || "").trim().slice(0, 2000);
+      if (!canAccessRoom(userId, roomKey) || !body) return;
+      try {
+        const saved = await db.addChatMessage({
+          roomKey,
+          senderId: userId,
+          senderName: userName,
+          body,
+        });
+        broadcastChatMessage(roomKey, saved, data.clientMsgId || null);
+      } catch (err) {
+        console.error("WS message:send error:", err);
+      }
+      return;
+    }
+
+    if (data.type === "typing") {
+      const roomKey = String(data.roomKey || "").trim();
+      if (!canAccessRoom(userId, roomKey)) return;
+      const payload = {
+        type: "typing:update",
+        roomKey,
+        userId,
+        userName,
+        isTyping: Boolean(data.isTyping),
+      };
+      if (roomKey.startsWith("dm:")) {
+        const [, aStr, bStr] = roomKey.split(":");
+        const otherId = Number(aStr) === userId ? Number(bStr) : Number(aStr);
+        const sockets = connectedUsers.get(otherId);
+        if (sockets) {
+          for (const client of sockets) {
+            if (client.activeRoom === roomKey) sendJson(client, payload);
+          }
+        }
+      } else {
+        for (const [uid, sockets] of connectedUsers.entries()) {
+          if (uid === userId) continue;
+          for (const client of sockets) {
+            if (client.activeRoom === roomKey) sendJson(client, payload);
+          }
+        }
+      }
+    }
+  });
+
+  ws.on("close", () => {
+    const sockets = connectedUsers.get(userId);
+    if (sockets) {
+      sockets.delete(ws);
+      if (sockets.size === 0) {
+        connectedUsers.delete(userId);
+      }
+    }
+    broadcastPresence();
+  });
+});
+
+server.listen(PORT, "0.0.0.0", () => {
   console.log(`Alumni system running at http://0.0.0.0:${PORT}`);
   verifySmtpOnStartup();
 });

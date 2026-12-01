@@ -1,9 +1,9 @@
-<%- include('partials/header', { title: 'Register' }) %>
+<%- include('partials/header', { title: 'Register Alumnus' }) %>
   <main class="page-shell">
     <section class="form-container">
       <div class="form-page-header">
         <h1>Alumni Registration</h1>
-        <p>Complete your graduate profile to join the AlumniConnect directory.</p>
+        <p>Complete the graduate record below to join the AlumniConnect directory and messaging network.</p>
       </div>
 
       <form action="/register" method="post">
@@ -116,8 +116,13 @@
             </div>
 
             <div class="field field-full">
+              <label for="bio">Short Bio / Mentorship Interests</label>
+              <textarea id="bio" name="bio" rows="2" placeholder="Optional — share what you're working on or how fellow alumni can reach out"></textarea>
+            </div>
+
+            <div class="field field-full">
               <label for="address">Complete Address</label>
-              <textarea id="address" name="address" rows="3" placeholder="Current residential or mailing address (optional)"></textarea>
+              <textarea id="address" name="address" rows="2" placeholder="Current residential or mailing address (optional)"></textarea>
             </div>
           </div>
         </div>
@@ -133,7 +138,13 @@
         </div>
 
         <div class="form-submit-row">
-          <span class="form-submit-note">Already registered? <a href="/login" class="inline-link">Log in</a></span>
+          <span class="form-submit-note">
+            <% if (currentUser) { %>
+              Registering will switch your active session to the new profile.
+            <% } else { %>
+              Already registered? <a href="/login" class="inline-link">Log in</a>
+            <% } %>
+          </span>
           <button type="submit" class="btn-primary">Complete Registration</button>
         </div>
       </form>
